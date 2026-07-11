@@ -1,0 +1,15 @@
+# Frontend React service image.
+FROM node:20-alpine
+
+WORKDIR /app
+
+# Copy manifests first so `npm install` is cached across code-only changes.
+COPY package*.json ./
+RUN npm install
+
+COPY . .
+
+EXPOSE 5173
+
+# --host 0.0.0.0 so the Vite dev server is reachable from outside the container.
+CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0"]

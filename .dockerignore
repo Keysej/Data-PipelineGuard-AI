@@ -1,0 +1,13 @@
+# Used by the root-context build (docker/Dockerfile.flyio). Keeps the local
+# node_modules/venv/git history out of the build context and image layers.
+.git
+.venv
+venv
+frontend/node_modules
+frontend/dist
+backend/__pycache__
+**/__pycache__
+*.pyc
+.env
+.pytest_cache
+docker/volumes

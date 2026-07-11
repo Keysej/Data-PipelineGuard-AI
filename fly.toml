@@ -1,0 +1,31 @@
+# Fly.io deploy config for the lightweight public demo: a single container
+# (FastAPI + the built React app, no Kafka - see
+# backend/ingestion/event_bus.py's "memory" backend) built from
+# docker/Dockerfile.flyio. Local dev is unaffected; it still uses
+# docker-compose.yml with real Kafka.
+#
+# This is a starting point, not gospel: `fly launch`/`fly deploy` will
+# validate it against your flyctl version and may want to regenerate parts of
+# it (region, app name) interactively - that's expected.
+app = "pipelineguard-demo"
+primary_region = "iad"
+
+[build]
+  dockerfile = "docker/Dockerfile.flyio"
+
+[env]
+  EVENT_BUS_BACKEND = "memory"
+  # Secrets (DATABASE_URL, ANTHROPIC_API_KEY, SENDGRID_API_KEY, etc.) are set
+  # via `fly secrets set`, not here - see README's deploy section.
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+[[vm]]
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1

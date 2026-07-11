@@ -1,0 +1,46 @@
+# All-in-one image for the public cloud demo (Fly.io): builds the React
+# frontend into static files and serves them from the same FastAPI process
+# that serves the API, so the whole app is one container with no
+# Kafka/Zookeeper dependency (see backend/ingestion/event_bus.py's "memory"
+# backend). Local dev is unaffected - it still uses docker-compose.yml +
+# Dockerfile.backend/Dockerfile.frontend with real Kafka; this image only
+# exists for the lightweight public deploy.
+
+# --- Stage 1: build the React frontend into static files ---
+FROM node:20-slim AS frontend-build
+WORKDIR /frontend
+COPY frontend/package*.json ./
+RUN npm install
+COPY frontend/ ./
+# Explicitly "" (not unset): Vite inlines this at build time, and the
+# frontend's `?? 'http://localhost:8000'` fallback only kicks in when the var
+# is truly absent, not when it's an empty string. Empty means "same origin
+# this app is served from" - exactly what the single-container deploy needs.
+ENV VITE_API_BASE_URL=""
+RUN npm run build
+
+# --- Stage 2: the backend, serving the built frontend as static files ---
+FROM python:3.12-slim
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app
+
+COPY backend/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY backend/ .
+COPY --from=frontend-build /frontend/dist ./static
+
+EXPOSE 8000
+
+# Migrations run on every boot (idempotent). No --reload: this is production.
+# `exec` replaces the shell with uvicorn as PID 1 so it receives SIGTERM
+# directly - needed for Fly's rolling deploys to shut it down gracefully
+# instead of waiting out the kill timeout.
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn main:app --host 0.0.0.0 --port 8000"]

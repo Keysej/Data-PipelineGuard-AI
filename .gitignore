@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Env
+.env
+
+# Node
+node_modules/
+frontend/dist/
+
+# Docker
+docker/volumes/
+
+# OS
+.DS_Store
+
+# IDE
+.vscode/
+.idea/
+.claude-helper.log

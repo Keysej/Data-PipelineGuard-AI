@@ -1,0 +1,111 @@
+# Orchestrates every PipelineGuard service so the whole stack boots with one
+# command: `docker compose -f docker/docker-compose.yml --env-file .env up`
+# (run from the project root so the ../.env / ../backend / ../frontend paths resolve).
+#
+# `name:` is set explicitly (not left to default to the containing directory,
+# "docker") so this project can never collide with another compose project
+# that also happens to keep its compose file in a folder named "docker".
+name: pipelineguard
+
+services:
+  # --- Kafka's coordination service. Required by the Confluent Kafka image we use. ---
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.1
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      # Host port 2182 (not 2181) so this doesn't collide with any other
+      # zookeeper/kafka stack already running on the host.
+      - "2182:2181"
+    networks:
+      - pipelineguard-network
+
+  # --- Message broker. Simulator (Step 3) produces to it, consumer (Step 4) reads from it. ---
+  kafka:
+    image: confluentinc/cp-kafka:7.6.1
+    depends_on:
+      - zookeeper
+    ports:
+      # Host port 9093 (not 9092) for the same reason as zookeeper above.
+      # Must map 9093:9093 (not 9093:9092): the PLAINTEXT_HOST advertised
+      # listener below is "localhost:9093", and cp-kafka binds its listener
+      # socket to that same port number internally, not to 9092.
+      - "9093:9093"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      # Two listeners: PLAINTEXT for other containers on the compose network,
+      # PLAINTEXT_HOST for tools running on the host machine (e.g. local scripts).
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    networks:
+      - pipelineguard-network
+
+  # --- System of record for pipelines, runs, failures, and alerts (Step 2). ---
+  postgres:
+    image: postgres:16-alpine
+    env_file:
+      - ../.env
+    ports:
+      # Host port 5433 (not 5432) so this doesn't collide with any other
+      # Postgres instance already running on the host.
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - pipelineguard-network
+
+  # --- FastAPI app: REST API, Kafka consumer, detector/diagnoser/alerter live here. ---
+  backend:
+    build:
+      context: ../backend
+      dockerfile: ../docker/Dockerfile.backend
+    env_file:
+      - ../.env
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    volumes:
+      - ../backend:/app
+      # scripts/ isn't part of the backend image; mounted so
+      # `docker compose exec backend python scripts/seed_db.py` can run
+      # against the same DB connection and dependencies as the app itself.
+      - ../scripts:/app/scripts
+    networks:
+      - pipelineguard-network
+
+  # --- React + Vite dashboard (Step 8). ---
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: ../docker/Dockerfile.frontend
+    env_file:
+      - ../.env
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
+    volumes:
+      - ../frontend:/app
+      - /app/node_modules
+    networks:
+      - pipelineguard-network
+
+networks:
+  pipelineguard-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
